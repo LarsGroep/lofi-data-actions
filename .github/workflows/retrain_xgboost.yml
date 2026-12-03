@@ -1,0 +1,58 @@
+name: Retrain XGBoost Growth Model
+
+on:
+  workflow_dispatch:
+    inputs:
+      output_dir:
+        description: 'Output directory for model artifacts'
+        required: false
+        default: 'ml/models'
+      push_predictions:
+        description: 'Push predictions to Supabase after training (true/false)'
+        required: false
+        default: 'true'
+
+jobs:
+  retrain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      # Code lives in the private LOFI repo; only these workflow files are public.
+      - uses: actions/checkout@v5
+        with:
+          repository: LarsGroep/LOFI
+          ref: main
+          token: ${{ secrets.LOFI_REPO_TOKEN }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Cache pip
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-cpu-${{ hashFiles('ml/requirements.txt') }}
+          restore-keys: ${{ runner.os }}-pip-cpu-
+
+      - name: Install dependencies
+        run: pip install -r ml/requirements.txt --quiet
+
+      - name: Train XGBoost model
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+        run: |
+          python ml/train_growth_model.py --output-dir "${{ github.event.inputs.output_dir || 'ml/models' }}"
+
+      - name: Push predictions to Supabase
+        if: ${{ github.event.inputs.push_predictions != 'false' }}
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+        run: |
+          python ml/bulk_predict_to_supabase.py --output-dir "${{ github.event.inputs.output_dir || 'ml/models' }}"
+
+      # No artifact upload here: artifacts on a public repo can be downloaded by anyone.

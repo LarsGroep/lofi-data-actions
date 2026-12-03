@@ -1,0 +1,107 @@
+name: Scrape Flagged Artists
+
+# Nightly pipeline order:
+#   22:00  queue_similar  — adds candidates + updates reference counts
+#   23:00  score_artists  — scores + auto-promotes (score >= 60 → accepted + needs_scraping)
+#   00:00  scrape_flagged — comprehensive CM timeseries for all needs_scraping artists
+#
+# Timeseries per artist: spotify(3) + instagram + tiktok(2) + yt_channel(2)
+#                        + yt_artist(2) + soundcloud + cpp(2) = 13 API calls ≈ 30s/artist
+# At ~46s/artist x 50/batch = ~38 min/batch. 4 batches = ~155 min, safe under 4h limit.
+# Self-chains until queue is empty so the full roster is covered in one night.
+
+on:
+  schedule:
+    - cron: '0 20 * * *'  # 20:00 UTC (22:00 CEST) — after score_artists promotes candidates
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Artists per batch'
+        required: false
+        default: '50'
+      batches:
+        description: 'Max batches per run (chains automatically if queue not empty)'
+        required: false
+        default: '4'
+      days:
+        description: 'Timeseries lookback in days (default 365)'
+        required: false
+        default: '365'
+      artist_id:
+        description: 'Single artist UUID — scrape just this artist and skip batching/chaining'
+        required: false
+        default: ''
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 220
+
+    steps:
+      # Code lives in the private LOFI repo; only these workflow files are public.
+      - uses: actions/checkout@v5
+        with:
+          repository: LarsGroep/LOFI
+          ref: backup-23-11
+          token: ${{ secrets.LOFI_REPO_TOKEN }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Cache pip
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-cpu-${{ hashFiles('requirements.txt') }}
+          restore-keys: ${{ runner.os }}-pip-cpu-
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt --quiet
+
+      - name: Scrape flagged artists
+        id: scrape
+        env:
+          SUPABASE_URL:              ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY:              ${{ secrets.SUPABASE_KEY }}
+          CHARTMETRIC_REFRESH_TOKEN: ${{ secrets.CHARTMETRIC_REFRESH_TOKEN }}
+        run: |
+          LIMIT="${{ github.event.inputs.limit || '50' }}"
+          DAYS="${{ github.event.inputs.days || '365' }}"
+          MAX_BATCHES="${{ github.event.inputs.batches || '4' }}"
+          ARTIST_ID="${{ github.event.inputs.artist_id }}"
+          if [ -n "$ARTIST_ID" ]; then
+            echo "=== Single-artist scrape: $ARTIST_ID ==="
+            python -u scrapers/scrape_flagged.py --artist-id "$ARTIST_ID" --days "$DAYS"
+            echo "queue_empty=true" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+          QUEUE_EMPTY=false
+          for i in $(seq 1 $MAX_BATCHES); do
+            echo "=== Batch $i / $MAX_BATCHES ==="
+            OUTPUT=$(python -u scrapers/scrape_flagged.py --limit "$LIMIT" --days "$DAYS" 2>&1)
+            echo "$OUTPUT"
+            if echo "$OUTPUT" | grep -q "Nothing flagged"; then
+              echo "Queue empty — stopping."
+              QUEUE_EMPTY=true
+              break
+            fi
+          done
+          echo "queue_empty=$QUEUE_EMPTY" >> $GITHUB_OUTPUT
+
+      - name: Chain next run if artists remain
+        if: steps.scrape.outputs.queue_empty != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "Artists still in queue — chaining next scrape_flagged run"
+          gh workflow run scrape_flagged.yml \
+            --repo "${{ github.repository }}" \
+            --field limit="${{ github.event.inputs.limit || '50' }}" \
+            --field batches="${{ github.event.inputs.batches || '4' }}" \
+            --field days="${{ github.event.inputs.days || '365' }}"

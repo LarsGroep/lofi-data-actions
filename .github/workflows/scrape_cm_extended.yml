@@ -1,0 +1,133 @@
+name: Scrape CM Extended
+
+# Runs after the core scrape_flagged pipeline.
+# Tries all available CM endpoints per artist (~21 returning data after cleanup).
+# At 1.2s/req x 21 endpoints = ~25s/artist, 4 batches of 20 = 80 artists per run (~40 min).
+# Self-chains until queue is empty so the full roster is covered in one night.
+# All plan-restricted endpoints are logged in endpoint_log and retried nightly.
+
+on:
+  schedule:
+    - cron: '30 23 * * *'  # 23:30 UTC (01:30 CEST) — done by ~03:10 UTC (05:10 CEST)
+  workflow_dispatch:
+    inputs:
+      artist_id:
+        description: 'Single artist UUID (leave blank for batch)'
+        required: false
+        default: ''
+      limit:
+        description: 'Artists per batch'
+        required: false
+        default: '20'
+      batches:
+        description: 'Max batches per run (chains automatically if queue not empty)'
+        required: false
+        default: '4'
+      dry_run:
+        description: 'Print only, do not write to DB (true/false)'
+        required: false
+        default: 'false'
+      probe:
+        description: 'Probe first artist only to see which endpoints return data (true/false)'
+        required: false
+        default: 'false'
+      no_chain:
+        description: 'Do not trigger a follow-up run when queue is not empty (true/false)'
+        required: false
+        default: 'false'
+      chain_depth:
+        description: 'Internal: how many chained runs came before this one (leave 0)'
+        required: false
+        default: '0'
+
+# Max follow-up runs per night. Each run is ~50 min, so 2 => ~2.5h/night total.
+# Keeps Actions minutes within the monthly quota (private repo = billed minutes).
+env:
+  MAX_CHAIN_DEPTH: 2
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 220
+
+    steps:
+      # Code lives in the private LOFI repo; only these workflow files are public.
+      - uses: actions/checkout@v5
+        with:
+          repository: LarsGroep/LOFI
+          ref: backup-23-11
+          token: ${{ secrets.LOFI_REPO_TOKEN }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Cache pip
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-cpu-${{ hashFiles('requirements.txt') }}
+          restore-keys: ${{ runner.os }}-pip-cpu-
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt --quiet
+
+      - name: Scrape extended CM data
+        id: scrape
+        env:
+          SUPABASE_URL:              ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY:              ${{ secrets.SUPABASE_KEY }}
+          CHARTMETRIC_REFRESH_TOKEN: ${{ secrets.CHARTMETRIC_REFRESH_TOKEN }}
+        run: |
+          ARGS=""
+          if [ -n "${{ github.event.inputs.artist_id }}" ]; then
+            ARGS="--artist-id ${{ github.event.inputs.artist_id }}"
+          fi
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            ARGS="$ARGS --dry-run"
+          fi
+          if [ "${{ github.event.inputs.probe }}" = "true" ]; then
+            ARGS="$ARGS --probe"
+          fi
+          LIMIT="${{ github.event.inputs.limit || '20' }}"
+          MAX_BATCHES="${{ github.event.inputs.batches || '4' }}"
+          QUEUE_EMPTY=false
+          for i in $(seq 1 $MAX_BATCHES); do
+            echo "=== Batch $i / $MAX_BATCHES ==="
+            OUTPUT=$(python -u scrapers/scrape_cm_extended.py --limit "$LIMIT" $ARGS 2>&1)
+            echo "$OUTPUT"
+            if echo "$OUTPUT" | grep -q "Nothing to scrape"; then
+              echo "All done -- stopping."
+              QUEUE_EMPTY=true
+              break
+            fi
+          done
+          echo "queue_empty=$QUEUE_EMPTY" >> $GITHUB_OUTPUT
+
+      - name: Chain next run if queue not empty
+        if: |
+          steps.scrape.outputs.queue_empty != 'true' &&
+          github.event.inputs.artist_id == '' &&
+          github.event.inputs.dry_run != 'true' &&
+          github.event.inputs.probe != 'true' &&
+          github.event.inputs.no_chain != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          DEPTH="${{ github.event.inputs.chain_depth || '0' }}"
+          if [ "$DEPTH" -ge "$MAX_CHAIN_DEPTH" ]; then
+            echo "Chain cap reached ($DEPTH/$MAX_CHAIN_DEPTH follow-up runs) — remaining queue continues next night."
+            exit 0
+          fi
+          NEXT=$((DEPTH + 1))
+          echo "Queue not empty — chaining follow-up run $NEXT/$MAX_CHAIN_DEPTH"
+          gh workflow run scrape_cm_extended.yml \
+            --repo "${{ github.repository }}" \
+            --field limit="${{ github.event.inputs.limit || '20' }}" \
+            --field batches="${{ github.event.inputs.batches || '4' }}" \
+            --field chain_depth="$NEXT"
