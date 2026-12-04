@@ -62,7 +62,7 @@ jobs:
       - name: Scrape Last.fm
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           LIMIT="${{ github.event.inputs.limit || '100' }}"
           STALE_DAYS="${{ github.event.inputs.stale_days || '7' }}"

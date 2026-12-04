@@ -48,7 +48,7 @@ jobs:
       - name: Detect validation events
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           ARGS=""
           if [ -n "${{ github.event.inputs.artist_id }}" ]; then

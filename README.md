@@ -13,8 +13,7 @@ workflow files**. Each run checks out the code from the private `LarsGroep/LOFI`
 | --- | --- |
 | `LOFI_REPO_TOKEN` | all: fine-grained token with read-only **Contents** on `LarsGroep/LOFI` |
 | `SUPABASE_URL` | all |
-| `SUPABASE_KEY` | all |
-| `SUPABASE_SERVICE_ROLE_KEY` | backfill_booked |
+| `SUPABASE_SERVICE_ROLE_KEY` | all (the tinder tables have row level security, so the anon key reads nothing) |
 | `CHARTMETRIC_REFRESH_TOKEN` | queue_similar, scrape_flagged, scrape_cm_extended, backfill_booked |
 | `YOUTUBE_API_KEY` | ld_youtube_monitor |
 | `NEXT_APP_URL` | bulk_memos (optional) |

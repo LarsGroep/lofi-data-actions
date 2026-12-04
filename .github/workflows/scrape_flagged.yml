@@ -68,7 +68,7 @@ jobs:
         id: scrape
         env:
           SUPABASE_URL:              ${{ secrets.SUPABASE_URL }}
-          SUPABASE_KEY:              ${{ secrets.SUPABASE_KEY }}
+          SUPABASE_KEY:              ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           CHARTMETRIC_REFRESH_TOKEN: ${{ secrets.CHARTMETRIC_REFRESH_TOKEN }}
         run: |
           LIMIT="${{ github.event.inputs.limit || '50' }}"

@@ -49,7 +49,7 @@ jobs:
       - name: Generate memos
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           python tools/bulk_generate_memos.py \
             --base-url "${{ secrets.NEXT_APP_URL || 'http://localhost:3000' }}" \

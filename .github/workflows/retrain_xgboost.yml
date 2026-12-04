@@ -43,7 +43,7 @@ jobs:
       - name: Train XGBoost model
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           python ml/train_growth_model.py --output-dir "${{ github.event.inputs.output_dir || 'ml/models' }}"
 
@@ -51,7 +51,7 @@ jobs:
         if: ${{ github.event.inputs.push_predictions != 'false' }}
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           python ml/bulk_predict_to_supabase.py --output-dir "${{ github.event.inputs.output_dir || 'ml/models' }}"
 
